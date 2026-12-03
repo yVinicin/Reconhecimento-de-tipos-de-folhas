@@ -88,12 +88,15 @@ cd src\python
 pip install -r requirements.txt
 
 python generate_yolo_dataset.py --clean
-python train_yolo.py --epochs 50 --imgsz 640 --batch 8 --device 0
+python train_yolo.py --imgsz 640 --batch 16 --device 0
 python export_onnx.py
 ```
 
-- GPU: `--device 0` (ou o índice da GPU).
-- CPU: `python train_yolo.py --device cpu --epochs 50 --batch 4`
+Defaults do `train_yolo.py`: **100 épocas**, early stopping `--patience 25`, augs mais fortes (rotação 20°, flipud/fliplr 0.5, HSV, mosaic 0.8).
+
+- GPU (recomendado): `python train_yolo.py --device 0 --batch 16`
+- GPU (explícito): `python train_yolo.py --epochs 100 --patience 25 --imgsz 640 --batch 16 --device 0`
+- CPU: `python train_yolo.py --device cpu --batch 4`
 - Checagem sem treinar: `python train_yolo.py --dry-run`
 
 O treino grava em `runs/detect/folhas_yolov8s/` e copia o melhor peso para `models/best.pt`. O export gera `models/best.onnx`.

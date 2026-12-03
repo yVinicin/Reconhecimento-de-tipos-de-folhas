@@ -5,8 +5,11 @@ Treina YOLOv8s (Ultralytics) no dataset gerado por generate_yolo_dataset.py.
 Uso:
     pip install ultralytics
     python train_yolo.py
-    python train_yolo.py --epochs 80 --imgsz 640 --batch 8 --device cpu
+    python train_yolo.py --epochs 100 --imgsz 640 --batch 16 --device 0
     python train_yolo.py --model yolov8n.pt   # override se quiser nano
+
+Defaults: 100 épocas, early stopping (--patience 25) e augs mais fortes
+adequadas a crops de folha única (rótulos YOLO centrados / quase full-frame).
 
 Ao final, copia o melhor checkpoint para models/best.pt
 """
@@ -33,7 +36,13 @@ def main() -> None:
         help="Caminho para data.yaml",
     )
     parser.add_argument("--model", type=str, default="yolov8s.pt", help="Checkpoint base Ultralytics")
-    parser.add_argument("--epochs", type=int, default=50, help="Épocas de treino")
+    parser.add_argument("--epochs", type=int, default=100, help="Épocas de treino (default 100)")
+    parser.add_argument(
+        "--patience",
+        type=int,
+        default=25,
+        help="Early stopping: épocas sem melhora no fitness (default 25)",
+    )
     parser.add_argument("--imgsz", type=int, default=640, help="Tamanho de entrada")
     parser.add_argument("--batch", type=int, default=8, help="Batch size")
     parser.add_argument(
@@ -76,12 +85,19 @@ def main() -> None:
 
     if args.dry_run:
         print("[dry-run] Ultralytics OK — abortando antes do treino.")
+        print(
+            f"[dry-run] defaults → epochs={args.epochs} patience={args.patience} "
+            f"imgsz={args.imgsz} batch={args.batch}"
+        )
         return
 
     model = YOLO(args.model)
+    # Augs: crops de folha única com bbox quase full-frame — rotação/HSV/flips
+    # ajudam; mosaic moderado (0.8) evita over-mosaic sem quebrar labels YOLO.
     train_kwargs = dict(
         data=str(data_yaml),
         epochs=args.epochs,
+        patience=args.patience,
         imgsz=args.imgsz,
         batch=args.batch,
         project=str(args.project),
@@ -89,11 +105,24 @@ def main() -> None:
         exist_ok=True,
         pretrained=True,
         verbose=True,
+        # geometric / flip
+        degrees=20.0,
+        flipud=0.5,
+        fliplr=0.5,
+        # color
+        hsv_h=0.02,
+        hsv_s=0.8,
+        hsv_v=0.5,
+        # composition (Ultralytics ajusta boxes automaticamente)
+        mosaic=0.8,
     )
     if args.device:
         train_kwargs["device"] = args.device
 
-    print(f"Iniciando treino ({args.model})…")
+    print(
+        f"Iniciando treino ({args.model}) — epochs={args.epochs}, "
+        f"patience={args.patience}, mosaic=0.8, degrees=20…"
+    )
     results = model.train(**train_kwargs)
 
     # Caminho típico: runs/detect/folhas_yolov8s/weights/best.pt

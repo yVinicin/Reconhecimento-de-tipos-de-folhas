@@ -1,8 +1,11 @@
-# OpenCV SDK / build artifacts (GitHub limit 100MB — do not commit)
-src/opencv/build/
+# OpenCV (local SDK: sources + Windows build pack — do not commit)
+src/opencv/
+
+# C++ local build output
 src/cpp/build/
 
-# Debug symbols and huge binaries
+# Executables and debug / link artifacts
+*.exe
 *.pdb
 *.ilk
 *.exp
@@ -14,6 +17,9 @@ src/cpp/build/**/*.dll
 **/opencv_world*.lib
 **/opencv_java*.dll
 **/opencv_videoio_ffmpeg*.dll
+
+# Inference outputs (regenerable)
+saidas/
 
 # Python / Ultralytics
 __pycache__/
