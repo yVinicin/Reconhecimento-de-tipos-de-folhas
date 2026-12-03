@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-Gera dataset YOLO a partir dos crops por espécie (fundo branco).
+Gera dataset YOLO a partir dos crops por espécie.
 
 Para cada imagem de crop, cria um .txt com uma anotação cobrindo quase
 toda a imagem (folha já recortada):
 
     class_id  cx  cy  w  h   (normalizado 0–1)
     ex.:      0   0.5 0.5 0.98 0.98
+
+Ao copiar, pixels de fundo quase branco (legado) viram cinza Ultralytics
+letterbox (114,114,114), alinhado ao pad do crop C++ na inferência.
 
 Também faz split train/val, copia imagens para dataset/images/{train,val}
 e gera data.yaml na raiz de dataset/.
@@ -23,10 +26,16 @@ import random
 import shutil
 from pathlib import Path
 
+import cv2
+import numpy as np
+
 from classes import CLASS_NAMES, FOLDER_TO_CLASS_ID, IMAGE_EXTENSIONS
 
 # Bbox YOLO: centro (0.5, 0.5), quase a imagem inteira (0.98 evita clip nas bordas)
 DEFAULT_BBOX = (0.5, 0.5, 0.98, 0.98)
+
+# Ultralytics letterbox fill (mesmo valor do C++ cropQuadradoFolha / letterbox)
+LETTERBOX_PAD_BGR = (114, 114, 114)
 
 
 def find_project_root() -> Path:
@@ -75,6 +84,28 @@ def write_label(label_path: Path, class_id: int, bbox: tuple[float, float, float
     cx, cy, w, h = bbox
     label_path.parent.mkdir(parents=True, exist_ok=True)
     label_path.write_text(f"{class_id} {cx:.6f} {cy:.6f} {w:.6f} {h:.6f}\n", encoding="utf-8")
+
+
+def copy_crop_with_letterbox_pad(src_img: Path, dst_img: Path, white_thresh: int = 248) -> None:
+    """
+    Copia o crop; fundo quase branco (B,G,R >= white_thresh) → cinza 114.
+    Se a leitura falhar, faz copy2 sem alteração.
+    """
+    bgr = cv2.imread(str(src_img), cv2.IMREAD_COLOR)
+    if bgr is None:
+        dst_img.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_img, dst_img)
+        return
+    white = (
+        (bgr[:, :, 0] >= white_thresh)
+        & (bgr[:, :, 1] >= white_thresh)
+        & (bgr[:, :, 2] >= white_thresh)
+    )
+    if np.any(white):
+        bgr = bgr.copy()
+        bgr[white] = LETTERBOX_PAD_BGR
+    dst_img.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(dst_img), bgr)
 
 
 def write_data_yaml(dataset_root: Path) -> Path:
@@ -193,7 +224,7 @@ def main() -> None:
             stem = safe_stem(src_img, cid, idx)
             dst_img = out_root / "images" / split / f"{stem}{src_img.suffix.lower()}"
             dst_lbl = out_root / "labels" / split / f"{stem}.txt"
-            shutil.copy2(src_img, dst_img)
+            copy_crop_with_letterbox_pad(src_img, dst_img)
             write_label(dst_lbl, cid, bbox)
             n += 1
         return n

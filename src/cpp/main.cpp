@@ -277,18 +277,32 @@ std::vector<Detection> keepBestDetection(std::vector<Detection> dets)
 }
 
 /**
- * ROI do conteúdo (não-branco) em crops quadrados com padding.
- * Folhas alongadas em quadrado branco ficam “miúdas” no letterbox 640 e
- * o score cai abaixo do limiar — inferir no recorte apertado corrige isso.
+ * ROI do conteúdo em crops quadrados: exclui pad letterbox (cinza 114) e
+ * branco legado (~255). Folhas alongadas ficam “miúdas” no letterbox 640 —
+ * inferir no recorte apertado corrige o score.
  */
-cv::Rect contentRoiNonWhite(const cv::Mat& bgr, int margin = 12)
+cv::Rect contentRoiNonPad(const cv::Mat& bgr, int margin = 12)
 {
     if (bgr.empty()) {
         return {};
     }
-    cv::Mat gray;
-    cv::cvtColor(bgr, gray, cv::COLOR_BGR2GRAY);
-    cv::Mat mask = gray < 248;
+    CV_Assert(bgr.type() == CV_8UC3);
+    std::vector<cv::Mat> ch;
+    cv::split(bgr, ch);
+    cv::Mat d0, d1, d2, maxDiff;
+    cv::absdiff(ch[0], 114, d0);
+    cv::absdiff(ch[1], 114, d1);
+    cv::absdiff(ch[2], 114, d2);
+    cv::max(d0, d1, maxDiff);
+    cv::max(maxDiff, d2, maxDiff);
+    cv::Mat nearPad114 = maxDiff <= 12;
+    cv::Mat nearWhite =
+        (ch[0] >= 248) & (ch[1] >= 248) & (ch[2] >= 248);
+    cv::Mat isPad;
+    cv::bitwise_or(nearPad114, nearWhite, isPad);
+    cv::Mat mask;
+    cv::bitwise_not(isPad, mask);
+
     std::vector<cv::Point> pts;
     cv::findNonZero(mask, pts);
     if (pts.size() < 50) {
@@ -334,8 +348,8 @@ std::vector<Detection> inferYolo(cv::dnn::Net& net,
                                  float confThresh,
                                  float nmsThresh)
 {
-    // 1) Preferência: ROI sem padding branco (crops quadrados alongados)
-    const cv::Rect roi = contentRoiNonWhite(image);
+    // 1) Preferência: ROI sem pad 114/branco (crops quadrados alongados)
+    const cv::Rect roi = contentRoiNonPad(image);
     const bool useRoi = (roi.width > 0 && roi.height > 0) &&
         (roi.width * roi.height < image.cols * image.rows * 0.92);
 
@@ -641,9 +655,9 @@ int main(int argc, char** argv)
     const std::string modelPath = (posArgs.size() >= 2)
         ? posArgs[1]
         : pathFromExe(exeDir, fs::path("..") / "models" / "best.onnx");
-    // 0.15: crops quadrados com muito branco às vezes ficam ~0.19 no full crop;
-    // o ROI apertado costuma bastar, mas o limiar mais baixo é rede de segurança.
-    const float confThresh = (posArgs.size() >= 3) ? std::stof(posArgs[2]) : 0.15f;
+    // Default 0.30; ROI apertado (inferYolo) cobre crops com padding.
+    // Override via 3º arg posicional [conf].
+    const float confThresh = (posArgs.size() >= 3) ? std::stof(posArgs[2]) : 0.30f;
     const float nmsThresh  = (posArgs.size() >= 4) ? std::stof(posArgs[3]) : 0.45f;
     std::string outPathOverride = (posArgs.size() >= 5) ? posArgs[4] : "";
 

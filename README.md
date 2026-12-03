@@ -140,14 +140,15 @@ detectar_folhas.exe ..\images\IMG_20230504_090748.bmp ..\models\best.onnx
 
 - Sem argumentos (duplo clique): diálogo para escolher a imagem.
 - Argumentos: `<imagem> [modelo.onnx] [conf] [nms] [saida.jpg] [--no-show]`
-- Padrão de confiança: `0.15`; modelo padrão: `..\models\best.onnx` (relativo ao `.exe`).
+- Padrão de confiança: `0.30` (3º arg `[conf]` para override); modelo padrão: `..\models\best.onnx` (relativo ao `.exe`).
 - Multi-folha: um crop por folha, YOLO por crop, janelas OpenCV em sequência; arquivos em `saidas\resultado_<stem>_folhaN_<timestamp>.jpg`.
 - Uma folha: um resultado em `saidas\resultado_<stem>_<timestamp>.jpg`.
 - `--no-show`: só salva, sem abrir janelas.
+- Pad do crop quadrado / letterbox: cinza **114** (padrão Ultralytics), não branco.
 
 ## Notas
 
 - O C++ **não retreina** o YOLO: usa o ONNX já exportado (`models/best.onnx`).
 - Separação de folhas que se tocam usa distância transform + watershed (além do seguidor de Moore nas regiões).
-- Crops de treino usam bbox YOLO `0.5 0.5 0.98 0.98` (folha já recortada).
+- Crops de treino usam bbox YOLO `0.5 0.5 0.98 0.98` (folha já recortada). `generate_yolo_dataset.py` troca fundo branco legado por cinza 114 ao regenerar `dataset/images/` (regen + retrain quando for retreinar).
 - Não faça commit de `src/opencv/build/`, `*.pdb` nem `opencv_world*.dll` — o GitHub rejeita arquivos &gt; 100 MB.

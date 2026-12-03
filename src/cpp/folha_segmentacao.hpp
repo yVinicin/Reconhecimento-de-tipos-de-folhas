@@ -23,13 +23,17 @@ struct FolhaRegiao {
  */
 std::vector<FolhaRegiao> segmentarFolhas(const cv::Mat& bgr);
 
+/** Preenchimento estilo Ultralytics letterbox (cinza 114), BGR. */
+inline cv::Scalar letterboxPadBgr() { return cv::Scalar(114, 114, 114); }
+
 /**
  * Recorte quadrado centrado no bbox da folha, com margem em pixels.
- * Área fora da imagem (ou fora da máscara opcionalmente) preenchida com fundo.
+ * Área fora da imagem (ou fora da máscara opcionalmente) preenchida com fundo
+ * (default = letterbox 114, alinhado ao treino Ultralytics).
  * Se usarMascara=true, pixels fora da máscara viram fundo (crop “limpo”).
  */
 cv::Mat cropQuadradoFolha(const cv::Mat& bgr,
                           const FolhaRegiao& folha,
                           int margem = 12,
-                          const cv::Scalar& fundo = cv::Scalar(255, 255, 255),
+                          const cv::Scalar& fundo = letterboxPadBgr(),
                           bool usarMascara = true);
