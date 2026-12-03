@@ -1,0 +1,30 @@
+# OpenCV SDK / build artifacts (GitHub limit 100MB — do not commit)
+src/opencv/build/
+src/cpp/build/
+
+# Debug symbols and huge binaries
+*.pdb
+*.ilk
+*.exp
+
+# OpenCV world DLLs copied next to the exe / into build dirs
+src/opencv_world*.dll
+src/cpp/build/**/*.dll
+**/opencv_world*.dll
+**/opencv_world*.lib
+**/opencv_java*.dll
+**/opencv_videoio_ffmpeg*.dll
+
+# Python / Ultralytics
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+runs/
+
+# OS / IDE
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/

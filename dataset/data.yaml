@@ -1,0 +1,15 @@
+# Dataset YOLO — folhas (6 espécies)
+# Gerado por python/generate_yolo_dataset.py
+
+path: C:/Users/vinic/Desktop/Faculdade/4° Ano/Processamento de Imagens Digitais/Trabalho 02 - Parte 2/dataset
+train: images/train
+val: images/val
+
+nc: 6
+names:
+  0: Folhado
+  1: Araçá
+  2: Quaresmeira
+  3: Pessegueiro
+  4: Coleus
+  5: Uva_do_mato
