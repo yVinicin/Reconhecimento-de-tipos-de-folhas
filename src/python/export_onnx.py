@@ -5,9 +5,6 @@ Exporta models/best.pt (YOLOv8) para ONNX (models/best.onnx).
 Uso (a partir de src/python):
     python export_onnx.py
     python export_onnx.py --weights ../../models/best.pt --imgsz 640
-
-Equivalente CLI Ultralytics:
-    yolo export model=../../models/best.pt format=onnx imgsz=640 opset=12 simplify=True
 """
 
 from __future__ import annotations
@@ -15,6 +12,7 @@ from __future__ import annotations
 import argparse
 import shutil
 from pathlib import Path
+from ultralytics import YOLO
 
 
 def find_project_root() -> Path:
@@ -48,14 +46,6 @@ def main() -> None:
             "Treine antes com: python train_yolo.py"
         )
 
-    try:
-        from ultralytics import YOLO
-    except ImportError as exc:
-        raise SystemExit(
-            "Pacote ultralytics não instalado.\n  pip install ultralytics\n"
-            f"Detalhe: {exc}"
-        ) from exc
-
     print(f"Carregando: {weights}")
     model = YOLO(str(weights))
     exported = model.export(
@@ -66,7 +56,7 @@ def main() -> None:
         dynamic=False,
     )
 
-    # Ultralytics grava ao lado do .pt (ex.: models/best.onnx) ou retorna o path
+    # Ultralytics grava ao lado do .pt ou devolve o path; copia para --out se preciso
     exported_path = Path(str(exported))
     out_path = args.out.resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -75,7 +65,6 @@ def main() -> None:
         if exported_path.is_file():
             shutil.copy2(exported_path, out_path)
         else:
-            # Fallback: mesmo diretório do .pt
             sibling = weights.with_suffix(".onnx")
             if sibling.is_file():
                 shutil.copy2(sibling, out_path)

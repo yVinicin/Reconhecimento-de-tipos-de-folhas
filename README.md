@@ -42,8 +42,7 @@ Trabalho 02 - Parte 2/
 │   │   └── requirements.txt
 │   ├── cpp/                    # Inferência OpenCV DNN + segmentação
 │   │   ├── main.cpp
-│   │   ├── folha_segmentacao.cpp / .hpp
-│   │   ├── morfologia_matematica.cpp   # referência Parte 1 (Moore)
+│   │   ├── folha_segmentacao.cpp          # Moore + segmentação
 │   │   └── CMakeLists.txt
 │   ├── opencv/                 # SDK OpenCV (sources no repo; build/ NÃO versionado)
 │   ├── compilar.bat            # Build Windows (Ninja + MSVC)

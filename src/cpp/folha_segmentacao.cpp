@@ -1,9 +1,14 @@
 /**
- * Implementação da segmentação + Moore (portado de morfologia_matematica.cpp).
+ * Segmentação de folhas + seguidor de fronteiras de Moore (Parte 1).
+ *
+ * Pipeline: binarização conservadora (borda + croma), descasque de sombra,
+ * open/close, preenchimento de buracos, CCs, separação maximin/watershed
+ * de folhas coladas, Moore externo por região.
+ *
+ * API pública usada por main.cpp: FolhaRegiao, segmentarFolhas, cropQuadradoFolha.
  */
 
-#include "folha_segmentacao.hpp"
-
+#include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
@@ -12,6 +17,13 @@
 #include <queue>
 #include <utility>
 #include <vector>
+
+struct FolhaRegiao {
+    cv::Mat mask;                       // CV_8UC1, 0/255, tamanho da imagem
+    std::vector<cv::Point> fronteira;   // cadeia Moore (coords na imagem)
+    cv::Rect bbox;
+    int area = 0;
+};
 
 namespace {
 
@@ -26,11 +38,11 @@ int cromaBgr(const cv::Vec3b& p)
 
 int cinzaBgr(const cv::Vec3b& p)
 {
-    // BT.601 aproximado
+    // Luminância BT.601 aproximada
     return (p[2] * 77 + p[1] * 150 + p[0] * 29) >> 8;
 }
 
-/** Limiar de borda (fundo−40) + croma mínimo suave — evita sombra cinza fraca. */
+// Limiar de borda (fundo−40) + croma — rejeita sombra cinza fraca. 
 cv::Mat binarizarFolhaConservadora(const cv::Mat& bgr, int margem = 5)
 {
     CV_Assert(bgr.type() == CV_8UC3);
@@ -63,7 +75,7 @@ cv::Mat binarizarFolhaConservadora(const cv::Mat& bgr, int margem = 5)
         for (int x = 0; x < W; ++x) {
             const int g = cinzaBgr(row[x]);
             const int c = cromaBgr(row[x]);
-            // Objeto: mais escuro que o fundo OU croma razoável; rejeita cinza fraco
+            // Objeto: escuro vs fundo e (croma ≥14 ou bem mais escuro)
             const bool escuro = (g < limiar);
             const bool cromado = (c >= 14);
             const bool bemEscuro = (g < limiar - 25);
@@ -73,10 +85,7 @@ cv::Mat binarizarFolhaConservadora(const cv::Mat& bgr, int margem = 5)
     return bin;
 }
 
-/**
- * Remove franja cinza (sombra) que toca o fundo — não fura o miolo.
- * Até maxPasses varreduras de pixels de borda com croma baixo.
- */
+// Remove franja cinza na borda (croma baixo); não altera o miolo. 
 void descasqueSombra(cv::Mat& bin, const cv::Mat& bgr, int maxPasses = 10)
 {
     CV_Assert(bin.size() == bgr.size());
@@ -109,7 +118,7 @@ void descasqueSombra(cv::Mat& bin, const cv::Mat& bgr, int maxPasses = 10)
 
 void preencherBuracos(cv::Mat& bin)
 {
-    // Flood-fill do fundo a partir das bordas; buracos = o que não tocou o fundo
+    // Flood-fill do fundo pelas bordas; o que sobra preto é buraco → objeto
     cv::Mat flood = bin.clone();
     cv::Mat pad;
     cv::copyMakeBorder(flood, pad, 1, 1, 1, 1, cv::BORDER_CONSTANT, 0);
@@ -120,13 +129,13 @@ void preencherBuracos(cv::Mat& bin)
         const uint8_t* f = flooded.ptr<uint8_t>(y);
         for (int x = 0; x < bin.cols; ++x) {
             if (b[x] == 0 && f[x] == 0) {
-                b[x] = 255;  // buraco interno → objeto
+                b[x] = 255;
             }
         }
     }
 }
 
-/** Distância chamfer 3-4 aproximada (inteiros) sobre máscara 0/255. */
+// Distância chamfer 3-4 aproximada (inteiros) sobre máscara 0/255. 
 cv::Mat distanciaChamfer(const cv::Mat& bin)
 {
     const int W = bin.cols, H = bin.rows;
@@ -137,11 +146,10 @@ cv::Mat distanciaChamfer(const cv::Mat& bin)
         const uint8_t* b = bin.ptr<uint8_t>(y);
         int* d = dist.ptr<int>(y);
         for (int x = 0; x < W; ++x) {
-            if (b[x]) d[x] = 0;  // placeholder; recalcula abaixo
+            if (b[x]) d[x] = 0;
         }
     }
-    // Seed: borda do objeto (pixel objeto com vizinho fundo) → DT=1; interior cresce
-    // Implementação clássica: fundo=0, objeto inicia INF e propaga
+    // Init: fundo=0, objeto=INF; forward/backward propagam a DT
     for (int y = 0; y < H; ++y) {
         const uint8_t* b = bin.ptr<uint8_t>(y);
         int* d = dist.ptr<int>(y);
@@ -155,7 +163,6 @@ cv::Mat distanciaChamfer(const cv::Mat& bin)
         if (cand < v) v = cand;
     };
 
-    // Forward
     for (int y = 0; y < H; ++y) {
         for (int x = 0; x < W; ++x) {
             if (bin.at<uint8_t>(y, x) == 0) continue;
@@ -167,7 +174,6 @@ cv::Mat distanciaChamfer(const cv::Mat& bin)
             dist.at<int>(y, x) = best;
         }
     }
-    // Backward
     for (int y = H - 1; y >= 0; --y) {
         for (int x = W - 1; x >= 0; --x) {
             if (bin.at<uint8_t>(y, x) == 0) continue;
@@ -180,7 +186,6 @@ cv::Mat distanciaChamfer(const cv::Mat& bin)
         }
     }
 
-    // Objeto sem caminho (não deveria) → 0
     for (int y = 0; y < H; ++y) {
         int* d = dist.ptr<int>(y);
         for (int x = 0; x < W; ++x) {
@@ -218,14 +223,7 @@ bool picosConectadosAcima(const cv::Mat& dist, const cv::Mat& bin,
     return false;
 }
 
-/**
- * Separação universal de folhas coladas / quase tocando:
- * DT → multi-picos → pescoço maximin → watershed (e abertura leve como fallback).
- *
- * Regra geral: dois picos de DT bem separados no espaço + constricção (pescoço
- * claramente menor que os miolos) ⇒ dois corpos; corta com watershed.
- * Cobre haste fina e contato mais largo (ex.: folhas uma acima da outra).
- */
+// Separa folhas coladas: DT → picos → pescoço maximin → watershed (abertura como fallback). 
 std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidade = 0)
 {
     std::vector<cv::Mat> out;
@@ -238,13 +236,11 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
     const double diag = std::hypot(static_cast<double>(bbox.width),
                                    static_cast<double>(bbox.height));
 
-    // DT euclidiana (L2): escalas de pescoço/separação em pixels reais.
-    // Chamfer 3-4 inflava dmax e falhava o critério sep ≥ 1.15·dmax em pares
-    // quase tocando (ex.: Uva acima/abaixo).
+    // DT L2 em pixels reais (chamfer 3-4 inflava dmax em pares quase tocando)
     cv::Mat distF;
     cv::distanceTransform(blobMask, distF, cv::DIST_L2, 5);
     cv::Mat dist;
-    distF.convertTo(dist, CV_32S);  // arredonda para critérios inteiros
+    distF.convertTo(dist, CV_32S);
     int dmax = 0;
     cv::Point pMax(0, 0);
     for (int y = 0; y < dist.rows; ++y) {
@@ -261,7 +257,7 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
         return out;
     }
 
-    // Picos locais (2ª folha pode ter DT bem menor que dmax)
+    // Picos locais de DT (2ª folha pode ter pico bem abaixo de dmax)
     const int pisoPico = std::max(8, static_cast<int>(0.18 * dmax));
     std::vector<std::pair<int, cv::Point>> picos;
     for (int y = 1; y < dist.rows - 1; ++y) {
@@ -306,7 +302,7 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
 
     const cv::Point A = keep[0].second;
     const int vA = keep[0].first;
-    // Distância mínima: NMS, ~dmax, ou fração da diagonal do blob
+    // Separação mínima entre picos: max(NMS, ~dmax, 0.22·diag)
     const int minDist = std::max({rNms,
                                   static_cast<int>(0.9 * dmax),
                                   static_cast<int>(0.22 * diag)});
@@ -314,8 +310,7 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
     int vB = -1;
     cv::Point B(-1, -1);
     for (size_t i = 1; i < keep.size(); ++i) {
-        // 2º pico precisa ser corpo razoável (≥30% do maior)
-        if (keep[i].first < static_cast<int>(0.30 * vA)) continue;
+        if (keep[i].first < static_cast<int>(0.30 * vA)) continue;  // 2º pico ≥30% do 1º
         const int dx = keep[i].second.x - A.x;
         const int dy = keep[i].second.y - A.y;
         if (dx * dx + dy * dy < minDist2) continue;
@@ -383,32 +378,28 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
             }
         }
 
-        // (1) Haste fina
+        // Critérios de corte: haste fina, dois corpos, alongado, picos distantes ou vão
         const bool hasteFina =
             (neck <= std::max(12, static_cast<int>(0.18 * dmax))) &&
             (neck < static_cast<int>(0.45 * picoMin));
-        // (2) Dois corpos / quase tocando (contato mais largo; ex. Uva cima/baixo)
         const bool doisCorpos =
             (sep >= 1.15 * dmax) &&
             (neck < static_cast<int>(0.70 * picoMin)) &&
             (neck < static_cast<int>(0.65 * dmax));
-        // (3) Blob alongado com 2 picos e constricção moderada
         const double aspect = static_cast<double>(std::max(bbox.width, bbox.height))
             / std::max(1, std::min(bbox.width, bbox.height));
         const bool alongado =
             (aspect >= 1.6) &&
             (sep >= 0.85 * dmax) &&
             (neck < static_cast<int>(0.68 * picoMin));
-        // (4) Picos distantes com qualquer constricção (retry 091321: neck~0.57)
         const bool picosDistantes =
             (sep >= std::max(1.35 * dmax, 0.28 * diag)) &&
             (vB >= static_cast<int>(0.40 * vA)) &&
             (neck < static_cast<int>(0.75 * picoMin));
 
-        // (5) Cue de vão: mínimo da projeção entre os picos (linha/coluna)
+        // Vão entre picos: mínimo da projeção (linhas se empilhadas, cols se lado a lado)
         bool vaoEntrePicos = false;
         if (std::abs(dy) >= std::abs(dx)) {
-            // Empilhadas: projecção horizontal por linha
             const int y0 = std::min(A.y, B.y);
             const int y1 = std::max(A.y, B.y);
             if (y1 > y0 + 4) {
@@ -471,7 +462,7 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
         }
     }
 
-    // Fallback: abertura elíptica crescente até partir em 2 CCs significativos
+    // Fallback: abertura elíptica crescente até obter 2 CCs significativos
     if (!fezSplit) {
         const int areaMinParte = std::max(400, area / 8);
         const int kMax = std::min(51, std::max(9, dmax / 3));
@@ -490,7 +481,7 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
             }
             if (ids.size() < 2) continue;
 
-            // Usa centroides das 2 maiores partes abertas como sementes no blob original
+            // Centroides das 2 maiores partes abertas → sementes do watershed
             std::sort(ids.begin(), ids.end(), [&](int a, int b) {
                 return stats.at<int>(a, cv::CC_STAT_AREA)
                     > stats.at<int>(b, cv::CC_STAT_AREA);
@@ -535,11 +526,7 @@ int indiceDirecao(int fx, int fy, int tx, int ty)
     return 0;
 }
 
-/**
- * Seguidor de fronteiras de Moore (Gonzalez & Woods) — mesma lógica de
- * morfologia_matematica.cpp::seguidorDeFronteiras.
- * Máscara: 0 fundo, ≠0 objeto. Retorna cadeia em coords da imagem.
- */
+// Moore (Gonzalez & Woods): máscara 0/≠0 cadeia de borda em coords da imagem. 
 std::vector<cv::Point> seguidorDeFronteirasMoore(const cv::Mat& regiao)
 {
     CV_Assert(regiao.type() == CV_8UC1);
@@ -634,7 +621,7 @@ FolhaRegiao montarRegiao(const cv::Mat& maskFull)
     if (!pts.empty()) {
         f.bbox = cv::boundingRect(pts);
     }
-    // Padding de 1 px de zeros para Moore (como Parte 1)
+    // +1 px de zeros para o seguidor de Moore (como na Parte 1)
     cv::Mat padded;
     cv::copyMakeBorder(maskFull, padded, 1, 1, 1, 1, cv::BORDER_CONSTANT, 0);
     auto chain = seguidorDeFronteirasMoore(padded);
@@ -689,8 +676,7 @@ std::vector<FolhaRegiao> segmentarFolhas(const cv::Mat& bgr)
                   return a.area > b.area;
               });
 
-    // Descarta satélites/ruído: área < 12% da maior folha (crops de treino
-    // com mancha residual não viram "multi-folha" por engano).
+    // Área < 12% da maior (evita falso multi-folha)
     if (!folhas.empty()) {
         const int areaRef = folhas.front().area;
         const int corteRel = std::max(areaMinima, static_cast<int>(0.12 * areaRef));
@@ -712,7 +698,6 @@ cv::Mat cropQuadradoFolha(const cv::Mat& bgr,
     CV_Assert(!bgr.empty());
     cv::Rect box = folha.bbox;
     if (box.width <= 0 || box.height <= 0) {
-        // Fallback: bbox da fronteira
         if (!folha.fronteira.empty()) {
             box = cv::boundingRect(folha.fronteira);
         } else {
@@ -733,7 +718,6 @@ cv::Mat cropQuadradoFolha(const cv::Mat& bgr,
 
     cv::Mat crop(side, side, bgr.type(), fundo);
 
-    // Região de interesse na imagem de origem
     const int srcX0 = std::max(0, x0);
     const int srcY0 = std::max(0, y0);
     const int srcX1 = std::min(bgr.cols, x0 + side);

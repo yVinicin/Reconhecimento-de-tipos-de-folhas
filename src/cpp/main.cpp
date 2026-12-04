@@ -18,8 +18,6 @@
  * Exibição: uma janela OpenCV por vez (imshow); a próxima só após fechar a atual.
  */
 
-#include "folha_segmentacao.hpp"
-
 #include <opencv2/opencv.hpp>
 #include <opencv2/dnn.hpp>
 
@@ -34,6 +32,24 @@
 #include <sstream>
 #include <string>
 #include <vector>
+
+// API de segmentação (implementada em folha_segmentacao.cpp)
+struct FolhaRegiao {
+    cv::Mat mask;                       // CV_8UC1, 0/255, tamanho da imagem
+    std::vector<cv::Point> fronteira;   // cadeia Moore (coords na imagem)
+    cv::Rect bbox;
+    int area = 0;
+};
+
+inline cv::Scalar letterboxPadBgr() { return cv::Scalar(114, 114, 114); }
+
+std::vector<FolhaRegiao> segmentarFolhas(const cv::Mat& bgr);
+
+cv::Mat cropQuadradoFolha(const cv::Mat& bgr,
+                          const FolhaRegiao& folha,
+                          int margem = 12,
+                          const cv::Scalar& fundo = letterboxPadBgr(),
+                          bool usarMascara = true);
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -262,7 +278,7 @@ void annotateLeafResult(cv::Mat& image, const std::vector<Detection>& dets)
     }
 }
 
-/** Após NMS: uma única detecção — a de maior confiança (UX: um rótulo por folha). */
+// Após NMS, mantém só a detecção de maior confiança (um rótulo por folha). 
 std::vector<Detection> keepBestDetection(std::vector<Detection> dets)
 {
     if (dets.size() <= 1) {
@@ -276,11 +292,7 @@ std::vector<Detection> keepBestDetection(std::vector<Detection> dets)
     return {*best};
 }
 
-/**
- * ROI do conteúdo em crops quadrados: exclui pad letterbox (cinza 114) e
- * branco legado (~255). Folhas alongadas ficam “miúdas” no letterbox 640 —
- * inferir no recorte apertado corrige o score.
- */
+// Região de Interesse sem pad 114/branco legado, inferência no recorte apertado melhora o score. 
 cv::Rect contentRoiNonPad(const cv::Mat& bgr, int margin = 12)
 {
     if (bgr.empty()) {
@@ -348,7 +360,7 @@ std::vector<Detection> inferYolo(cv::dnn::Net& net,
                                  float confThresh,
                                  float nmsThresh)
 {
-    // 1) Preferência: ROI sem pad 114/branco (crops quadrados alongados)
+    // Preferência: Região de Interesse sem pad (crops alongados); fallback = imagem inteira
     const cv::Rect roi = contentRoiNonPad(image);
     const bool useRoi = (roi.width > 0 && roi.height > 0) &&
         (roi.width * roi.height < image.cols * image.rows * 0.92);
@@ -359,7 +371,6 @@ std::vector<Detection> inferYolo(cv::dnn::Net& net,
         for (auto& d : dets) {
             d.box.x += roi.x;
             d.box.y += roi.y;
-            // clip ao crop completo
             d.box &= cv::Rect(0, 0, image.cols, image.rows);
         }
         if (!dets.empty()) {
@@ -367,7 +378,6 @@ std::vector<Detection> inferYolo(cv::dnn::Net& net,
         }
     }
 
-    // 2) Fallback: imagem/crop inteiro
     return inferYoloRaw(net, image, confThresh, nmsThresh);
 }
 
@@ -504,7 +514,7 @@ std::string timestampNow()
     return oss.str();
 }
 
-/** saidas/resultado_<stem>[_folhaN]_<YYYYMMDD_HHMMSS>.jpg relativo ao .exe */
+// saidas/resultado_<stem>[_folhaN]_<YYYYMMDD_HHMMSS>.jpg relativo ao .exe 
 std::string defaultOutputPath(const fs::path& exeDir,
                               const std::string& imagePath,
                               int folhaIdx = -1)
@@ -535,17 +545,12 @@ bool saveImage(const std::string& outPath, const cv::Mat& image)
     return true;
 }
 
-/**
- * Mostra uma imagem e bloqueia até o usuário fechar a janela (ou teclar).
- * Garante exibição sequencial: a próxima chamada só começa depois desta.
- * Escala só a visualização (lado maior → 960 px); o arquivo salvo permanece intacto.
- */
+// Exibe a imagem (lado maior → 960 px) e bloqueia até fechar a janela; arquivo salvo intacto. 
 void showResultBlocking(const std::string& title, const cv::Mat& image)
 {
     if (image.empty()) {
         return;
     }
-    // Alvo de tela: lado maior = 960 px (crops pequenos sobem; cenas grandes baixam)
     constexpr int kDisplayLongSide = 960;
     const int longSide = std::max(image.cols, image.rows);
     const double scale = (longSide > 0)
@@ -591,11 +596,9 @@ void showResultBlocking(const std::string& title, const cv::Mat& image)
     try {
         cv::destroyWindow(win);
     } catch (const cv::Exception&) {
-        // já fechada
     }
-    cv::waitKey(1);  // processa eventos de destroy antes da próxima janela
+    cv::waitKey(1);
 }
-
 void printDetections(const std::vector<Detection>& dets)
 {
     std::cout << "  total   : " << dets.size() << "\n";
@@ -615,7 +618,7 @@ void printDetections(const std::vector<Detection>& dets)
     }
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv)
 {
@@ -655,8 +658,7 @@ int main(int argc, char** argv)
     const std::string modelPath = (posArgs.size() >= 2)
         ? posArgs[1]
         : pathFromExe(exeDir, fs::path("..") / "models" / "best.onnx");
-    // Default 0.30; ROI apertado (inferYolo) cobre crops com padding.
-    // Override via 3º arg posicional [conf].
+    // Default 0.30 (override no 3º arg); Região de Interesse apertado cobre crops com pad
     const float confThresh = (posArgs.size() >= 3) ? std::stof(posArgs[2]) : 0.30f;
     const float nmsThresh  = (posArgs.size() >= 4) ? std::stof(posArgs[3]) : 0.45f;
     std::string outPathOverride = (posArgs.size() >= 5) ? posArgs[4] : "";
@@ -690,7 +692,7 @@ int main(int argc, char** argv)
     net.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
     net.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
 
-    // --- Segmentação (contagem 1 vs N) ---
+    // Segmentação: 1 folha → cena inteira; N → crop por folha
     printSection("Segmentacao");
     const auto folhas = segmentarFolhas(image);
     const int nFolhas = static_cast<int>(folhas.size());
@@ -707,7 +709,7 @@ int main(int argc, char** argv)
     const bool multi = (nFolhas > 1);
 
     if (!multi) {
-        // Uma folha (ou nenhuma): YOLO na imagem inteira — comportamento clássico
+        // Uma folha (ou nenhuma): YOLO na imagem inteira
         printSection("Modo");
         std::cout << "  unica folha / cena unica → YOLO na imagem completa\n\n";
 
@@ -737,7 +739,7 @@ int main(int argc, char** argv)
         return 0;
     }
 
-    // --- Multi-folha: crop quadrado + YOLO por folha (sem mosaico da cena) ---
+    // Multi-folha: crop quadrado + YOLO por folha (sem mosaico)
     printSection("Modo");
     std::cout << "  multi-folha → crop quadrado + YOLO por folha\n\n";
 
@@ -745,7 +747,7 @@ int main(int argc, char** argv)
     for (int i = 0; i < nFolhas; ++i) {
         const std::string secTitle = "Folha " + std::to_string(i + 1);
         printSection(secTitle.c_str());
-        cv::Mat crop = cropQuadradoFolha(image, folhas[i], /*margem=*/12);
+        cv::Mat crop = cropQuadradoFolha(image, folhas[i], 12);
         std::cout << "  crop    : " << crop.cols << " x " << crop.rows << " px\n";
 
         auto dets = inferYolo(net, crop, confThresh, nmsThresh);
@@ -770,7 +772,6 @@ int main(int argc, char** argv)
             continue;
         }
         std::cout << "  arquivo : " << outPath << "\n";
-        // Salva já feito; só então mostra — uma janela por vez
         if (showWindows) {
             showResultBlocking(secTitle, annotated);
         }
