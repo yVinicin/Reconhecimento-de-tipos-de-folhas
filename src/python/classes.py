@@ -8,7 +8,7 @@ Ordem alinhada ao enunciado:
 
 from __future__ import annotations
 
-# Nomes canônicos (índice = class_id) — data.yaml e C++
+# Nomes oficiais iguais ao data.yaml e ao C++
 CLASS_NAMES: list[str] = [
     "Folhado",
     "Araçá",
@@ -18,14 +18,14 @@ CLASS_NAMES: list[str] = [
     "Uva_do_mato",
 ]
 
-# Pasta em dataset/imagens para treino/ → class_id
+# Liga a pasta de treino ao numero da classe Uva do mato tem espacos
 FOLDER_TO_CLASS_ID: dict[str, int] = {
     "Folhado": 0,
     "Araçá": 1,
     "Quaresmeira": 2,
     "Pessegueiro": 3,
     "Coleus": 4,
-    "Uva do mato": 5,  # pasta com espaços; YOLO usa underscore
+    "Uva do mato": 5,
 }
 
 IMAGE_EXTENSIONS: set[str] = {".bmp", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}

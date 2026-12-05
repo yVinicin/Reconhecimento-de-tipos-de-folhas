@@ -19,8 +19,8 @@ from pathlib import Path
 from ultralytics import YOLO
 
 
+# Raiz e a pasta acima de src
 def find_project_root() -> Path:
-    """Raiz do projeto = pasta acima de src/ (este arquivo vive em src/python/)."""
     return Path(__file__).resolve().parent.parent.parent
 
 
@@ -81,7 +81,7 @@ def main() -> None:
         return
 
     model = YOLO(args.model)
-    # Augs para crop full-frame: rotação/HSV/flips + mosaic 0.8 (sem over-mosaic)
+    # Variacoes do pedaco com giro cor viradas e mosaico 0.8
     train_kwargs = dict(
         data=str(data_yaml),
         epochs=args.epochs,
@@ -110,7 +110,7 @@ def main() -> None:
     )
     results = model.train(**train_kwargs)
 
-    # best.pt fica em runs/detect/<name>/weights/; fallback no mesmo nome
+    # Copia o melhor modelo em runs e se faltar tenta o mesmo nome
     save_dir = Path(getattr(results, "save_dir", args.project / args.name))
     best_pt = save_dir / "weights" / "best.pt"
     if not best_pt.is_file():

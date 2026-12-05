@@ -33,10 +33,12 @@
 #include <string>
 #include <vector>
 
-// API de segmentação (implementada em folha_segmentacao.cpp)
+// Segmentacao fica em folha_segmentacao.cpp
 struct FolhaRegiao {
-    cv::Mat mask;                       // CV_8UC1, 0/255, tamanho da imagem
-    std::vector<cv::Point> fronteira;   // cadeia Moore (coords na imagem)
+    // Mascara 0 ou 255 no tamanho da imagem
+    cv::Mat mask;
+    // Cadeia de borda nas posicoes da imagem
+    std::vector<cv::Point> fronteira;
     cv::Rect bbox;
     int area = 0;
 };
@@ -278,7 +280,7 @@ void annotateLeafResult(cv::Mat& image, const std::vector<Detection>& dets)
     }
 }
 
-// Após NMS, mantém só a detecção de maior confiança (um rótulo por folha). 
+// Depois da limpeza fica so a caixa com maior confianca
 std::vector<Detection> keepBestDetection(std::vector<Detection> dets)
 {
     if (dets.size() <= 1) {
@@ -292,7 +294,7 @@ std::vector<Detection> keepBestDetection(std::vector<Detection> dets)
     return {*best};
 }
 
-// Região de Interesse sem pad 114/branco legado, inferência no recorte apertado melhora o score. 
+// Recorta so a folha sem fundo cinza ou branco para melhorar a nota
 cv::Rect contentRoiNonPad(const cv::Mat& bgr, int margin = 12)
 {
     if (bgr.empty()) {
@@ -360,7 +362,7 @@ std::vector<Detection> inferYolo(cv::dnn::Net& net,
                                  float confThresh,
                                  float nmsThresh)
 {
-    // Preferência: Região de Interesse sem pad (crops alongados); fallback = imagem inteira
+    // Em pedacos alongados tenta sem o fundo cinza e se falhar usa a imagem inteira
     const cv::Rect roi = contentRoiNonPad(image);
     const bool useRoi = (roi.width > 0 && roi.height > 0) &&
         (roi.width * roi.height < image.cols * image.rows * 0.92);
@@ -514,7 +516,7 @@ std::string timestampNow()
     return oss.str();
 }
 
-// saidas/resultado_<stem>[_folhaN]_<YYYYMMDD_HHMMSS>.jpg relativo ao .exe 
+// Nome do arquivo de saida na pasta saidas perto do programa
 std::string defaultOutputPath(const fs::path& exeDir,
                               const std::string& imagePath,
                               int folhaIdx = -1)
@@ -545,7 +547,7 @@ bool saveImage(const std::string& outPath, const cv::Mat& image)
     return true;
 }
 
-// Exibe a imagem (lado maior → 960 px) e bloqueia até fechar a janela; arquivo salvo intacto. 
+// Mostra a imagem com o lado maior em 960 px e espera fechar a janela
 void showResultBlocking(const std::string& title, const cv::Mat& image)
 {
     if (image.empty()) {
@@ -658,7 +660,7 @@ int main(int argc, char** argv)
     const std::string modelPath = (posArgs.size() >= 2)
         ? posArgs[1]
         : pathFromExe(exeDir, fs::path("..") / "models" / "best.onnx");
-    // Default 0.30 (override no 3º arg); Região de Interesse apertado cobre crops com pad
+    // Limiar padrao 0.30 e o 3o argumento troca se vier
     const float confThresh = (posArgs.size() >= 3) ? std::stof(posArgs[2]) : 0.30f;
     const float nmsThresh  = (posArgs.size() >= 4) ? std::stof(posArgs[3]) : 0.45f;
     std::string outPathOverride = (posArgs.size() >= 5) ? posArgs[4] : "";
@@ -692,7 +694,7 @@ int main(int argc, char** argv)
     net.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
     net.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
 
-    // Segmentação: 1 folha → cena inteira; N → crop por folha
+    // Uma folha usa a cena inteira e varias usam um pedaco
     printSection("Segmentacao");
     const auto folhas = segmentarFolhas(image);
     const int nFolhas = static_cast<int>(folhas.size());
@@ -709,7 +711,6 @@ int main(int argc, char** argv)
     const bool multi = (nFolhas > 1);
 
     if (!multi) {
-        // Uma folha (ou nenhuma): YOLO na imagem inteira
         printSection("Modo");
         std::cout << "  unica folha / cena unica → YOLO na imagem completa\n\n";
 
@@ -739,7 +740,6 @@ int main(int argc, char** argv)
         return 0;
     }
 
-    // Multi-folha: crop quadrado + YOLO por folha (sem mosaico)
     printSection("Modo");
     std::cout << "  multi-folha → crop quadrado + YOLO por folha\n\n";
 

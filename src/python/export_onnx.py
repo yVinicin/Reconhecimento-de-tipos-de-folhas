@@ -15,8 +15,8 @@ from pathlib import Path
 from ultralytics import YOLO
 
 
+# Raiz e a pasta acima de src
 def find_project_root() -> Path:
-    """Raiz do projeto = pasta acima de src/ (este arquivo vive em src/python/)."""
     return Path(__file__).resolve().parent.parent.parent
 
 
@@ -56,7 +56,7 @@ def main() -> None:
         dynamic=False,
     )
 
-    # Ultralytics grava ao lado do .pt ou devolve o path; copia para --out se preciso
+    # A lib grava ao lado do .pt e copiamos para a saida se precisar
     exported_path = Path(str(exported))
     out_path = args.out.resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)

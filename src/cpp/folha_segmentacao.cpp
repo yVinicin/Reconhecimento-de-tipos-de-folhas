@@ -1,12 +1,10 @@
 /**
  * Segmentação de folhas + seguidor de fronteiras de Moore (Parte 1).
  *
- * Pipeline: binarização conservadora (borda + croma), descasque de sombra,
- * open/close, preenchimento de buracos, CCs, separação maximin/watershed
+ * Pipeline: binarização conservadora, descasque de sombra,
+ * abertura / fechamento, preenchimento de buracos, CCs, separação maximin/watershed
  * de folhas coladas, Moore externo por região.
- *
- * API pública usada por main.cpp: FolhaRegiao, segmentarFolhas, cropQuadradoFolha.
- */
+*/
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
@@ -19,8 +17,9 @@
 #include <vector>
 
 struct FolhaRegiao {
-    cv::Mat mask;                       // CV_8UC1, 0/255, tamanho da imagem
-    std::vector<cv::Point> fronteira;   // cadeia Moore (coords na imagem)
+    cv::Mat mask;
+    // Cadeia de borda nas posicoes da imagem
+    std::vector<cv::Point> fronteira;
     cv::Rect bbox;
     int area = 0;
 };
@@ -38,11 +37,10 @@ int cromaBgr(const cv::Vec3b& p)
 
 int cinzaBgr(const cv::Vec3b& p)
 {
-    // Luminância BT.601 aproximada
     return (p[2] * 77 + p[1] * 150 + p[0] * 29) >> 8;
 }
 
-// Limiar de borda (fundo−40) + croma — rejeita sombra cinza fraca. 
+// Limiar fundo menos 40 com cor viva rejeita sombra cinza fraca
 cv::Mat binarizarFolhaConservadora(const cv::Mat& bgr, int margem = 5)
 {
     CV_Assert(bgr.type() == CV_8UC3);
@@ -75,7 +73,7 @@ cv::Mat binarizarFolhaConservadora(const cv::Mat& bgr, int margem = 5)
         for (int x = 0; x < W; ++x) {
             const int g = cinzaBgr(row[x]);
             const int c = cromaBgr(row[x]);
-            // Objeto: escuro vs fundo e (croma ≥14 ou bem mais escuro)
+            
             const bool escuro = (g < limiar);
             const bool cromado = (c >= 14);
             const bool bemEscuro = (g < limiar - 25);
@@ -85,7 +83,7 @@ cv::Mat binarizarFolhaConservadora(const cv::Mat& bgr, int margem = 5)
     return bin;
 }
 
-// Remove franja cinza na borda (croma baixo); não altera o miolo. 
+// Tira a borda cinza sem cor viva e nao mexe no meio da folha
 void descasqueSombra(cv::Mat& bin, const cv::Mat& bgr, int maxPasses = 10)
 {
     CV_Assert(bin.size() == bgr.size());
@@ -118,7 +116,7 @@ void descasqueSombra(cv::Mat& bin, const cv::Mat& bgr, int maxPasses = 10)
 
 void preencherBuracos(cv::Mat& bin)
 {
-    // Flood-fill do fundo pelas bordas; o que sobra preto é buraco → objeto
+    // Enche o fundo pelas bordas e o preto que sobrou vira folha
     cv::Mat flood = bin.clone();
     cv::Mat pad;
     cv::copyMakeBorder(flood, pad, 1, 1, 1, 1, cv::BORDER_CONSTANT, 0);
@@ -133,67 +131,6 @@ void preencherBuracos(cv::Mat& bin)
             }
         }
     }
-}
-
-// Distância chamfer 3-4 aproximada (inteiros) sobre máscara 0/255. 
-cv::Mat distanciaChamfer(const cv::Mat& bin)
-{
-    const int W = bin.cols, H = bin.rows;
-    const int INF = 1'000'000;
-    cv::Mat dist(H, W, CV_32SC1, cv::Scalar(INF));
-
-    for (int y = 0; y < H; ++y) {
-        const uint8_t* b = bin.ptr<uint8_t>(y);
-        int* d = dist.ptr<int>(y);
-        for (int x = 0; x < W; ++x) {
-            if (b[x]) d[x] = 0;
-        }
-    }
-    // Init: fundo=0, objeto=INF; forward/backward propagam a DT
-    for (int y = 0; y < H; ++y) {
-        const uint8_t* b = bin.ptr<uint8_t>(y);
-        int* d = dist.ptr<int>(y);
-        for (int x = 0; x < W; ++x) {
-            d[x] = b[x] ? INF : 0;
-        }
-    }
-
-    auto relax = [&](int x, int y, int cand) {
-        int& v = dist.at<int>(y, x);
-        if (cand < v) v = cand;
-    };
-
-    for (int y = 0; y < H; ++y) {
-        for (int x = 0; x < W; ++x) {
-            if (bin.at<uint8_t>(y, x) == 0) continue;
-            int best = dist.at<int>(y, x);
-            if (x > 0) best = std::min(best, dist.at<int>(y, x - 1) + 3);
-            if (y > 0) best = std::min(best, dist.at<int>(y - 1, x) + 3);
-            if (x > 0 && y > 0) best = std::min(best, dist.at<int>(y - 1, x - 1) + 4);
-            if (x + 1 < W && y > 0) best = std::min(best, dist.at<int>(y - 1, x + 1) + 4);
-            dist.at<int>(y, x) = best;
-        }
-    }
-    for (int y = H - 1; y >= 0; --y) {
-        for (int x = W - 1; x >= 0; --x) {
-            if (bin.at<uint8_t>(y, x) == 0) continue;
-            int best = dist.at<int>(y, x);
-            if (x + 1 < W) best = std::min(best, dist.at<int>(y, x + 1) + 3);
-            if (y + 1 < H) best = std::min(best, dist.at<int>(y + 1, x) + 3);
-            if (x + 1 < W && y + 1 < H) best = std::min(best, dist.at<int>(y + 1, x + 1) + 4);
-            if (x > 0 && y + 1 < H) best = std::min(best, dist.at<int>(y + 1, x - 1) + 4);
-            dist.at<int>(y, x) = best;
-        }
-    }
-
-    for (int y = 0; y < H; ++y) {
-        int* d = dist.ptr<int>(y);
-        for (int x = 0; x < W; ++x) {
-            if (d[x] >= INF / 2) d[x] = 0;
-        }
-    }
-    (void)relax;
-    return dist;
 }
 
 bool picosConectadosAcima(const cv::Mat& dist, const cv::Mat& bin,
@@ -223,7 +160,7 @@ bool picosConectadosAcima(const cv::Mat& dist, const cv::Mat& bin,
     return false;
 }
 
-// Separa folhas coladas: DT → picos → pescoço maximin → watershed (abertura como fallback). 
+// Separa folhas coladas pelos pontos mais grossos e pelo estreito entre elas
 std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidade = 0)
 {
     std::vector<cv::Mat> out;
@@ -236,7 +173,7 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
     const double diag = std::hypot(static_cast<double>(bbox.width),
                                    static_cast<double>(bbox.height));
 
-    // DT L2 em pixels reais (chamfer 3-4 inflava dmax em pares quase tocando)
+    // Distancia ate a borda em pixels outra conta inchava o maximo
     cv::Mat distF;
     cv::distanceTransform(blobMask, distF, cv::DIST_L2, 5);
     cv::Mat dist;
@@ -257,7 +194,7 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
         return out;
     }
 
-    // Picos locais de DT (2ª folha pode ter pico bem abaixo de dmax)
+    // Pontos mais grossos locais a segunda folha pode ficar bem abaixo do maximo
     const int pisoPico = std::max(8, static_cast<int>(0.18 * dmax));
     std::vector<std::pair<int, cv::Point>> picos;
     for (int y = 1; y < dist.rows - 1; ++y) {
@@ -302,7 +239,7 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
 
     const cv::Point A = keep[0].second;
     const int vA = keep[0].first;
-    // Separação mínima entre picos: max(NMS, ~dmax, 0.22·diag)
+    // Distancia minima entre pontos grossos olhando o maximo e a diagonal
     const int minDist = std::max({rNms,
                                   static_cast<int>(0.9 * dmax),
                                   static_cast<int>(0.22 * diag)});
@@ -310,7 +247,8 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
     int vB = -1;
     cv::Point B(-1, -1);
     for (size_t i = 1; i < keep.size(); ++i) {
-        if (keep[i].first < static_cast<int>(0.30 * vA)) continue;  // 2º pico ≥30% do 1º
+        // O segundo ponto grosso precisa de ao menos 30% do primeiro
+        if (keep[i].first < static_cast<int>(0.30 * vA)) continue;
         const int dx = keep[i].second.x - A.x;
         const int dy = keep[i].second.y - A.y;
         if (dx * dx + dy * dy < minDist2) continue;
@@ -378,7 +316,7 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
             }
         }
 
-        // Critérios de corte: haste fina, dois corpos, alongado, picos distantes ou vão
+        // Haste fina dois corpos alongado pontos distantes ou vao
         const bool hasteFina =
             (neck <= std::max(12, static_cast<int>(0.18 * dmax))) &&
             (neck < static_cast<int>(0.45 * picoMin));
@@ -397,7 +335,7 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
             (vB >= static_cast<int>(0.40 * vA)) &&
             (neck < static_cast<int>(0.75 * picoMin));
 
-        // Vão entre picos: mínimo da projeção (linhas se empilhadas, cols se lado a lado)
+        // Vao entre os pontos pelo minimo na linha ou na coluna
         bool vaoEntrePicos = false;
         if (std::abs(dy) >= std::abs(dx)) {
             const int y0 = std::min(A.y, B.y);
@@ -462,7 +400,7 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
         }
     }
 
-    // Fallback: abertura elíptica crescente até obter 2 CCs significativos
+    // Plano B com buraco eliptico crescente ate achar 2 pedacos
     if (!fezSplit) {
         const int areaMinParte = std::max(400, area / 8);
         const int kMax = std::min(51, std::max(9, dmax / 3));
@@ -481,7 +419,7 @@ std::vector<cv::Mat> separarSeDoisPicos(const cv::Mat& blobMask, int profundidad
             }
             if (ids.size() < 2) continue;
 
-            // Centroides das 2 maiores partes abertas → sementes do watershed
+            // Centros das 2 maiores partes abertas viram pontos de partida da separacao
             std::sort(ids.begin(), ids.end(), [&](int a, int b) {
                 return stats.at<int>(a, cv::CC_STAT_AREA)
                     > stats.at<int>(b, cv::CC_STAT_AREA);
@@ -526,7 +464,7 @@ int indiceDirecao(int fx, int fy, int tx, int ty)
     return 0;
 }
 
-// Moore (Gonzalez & Woods): máscara 0/≠0 cadeia de borda em coords da imagem. 
+// Cadeia de borda na mascara segundo o metodo de Moore
 std::vector<cv::Point> seguidorDeFronteirasMoore(const cv::Mat& regiao)
 {
     CV_Assert(regiao.type() == CV_8UC1);
@@ -621,7 +559,7 @@ FolhaRegiao montarRegiao(const cv::Mat& maskFull)
     if (!pts.empty()) {
         f.bbox = cv::boundingRect(pts);
     }
-    // +1 px de zeros para o seguidor de Moore (como na Parte 1)
+    // Um pixel de zeros em volta para o seguidor de borda da Parte 1
     cv::Mat padded;
     cv::copyMakeBorder(maskFull, padded, 1, 1, 1, 1, cv::BORDER_CONSTANT, 0);
     auto chain = seguidorDeFronteirasMoore(padded);
@@ -632,7 +570,7 @@ FolhaRegiao montarRegiao(const cv::Mat& maskFull)
     return f;
 }
 
-}  // namespace
+}
 
 std::vector<FolhaRegiao> segmentarFolhas(const cv::Mat& bgr)
 {
@@ -676,7 +614,7 @@ std::vector<FolhaRegiao> segmentarFolhas(const cv::Mat& bgr)
                   return a.area > b.area;
               });
 
-    // Área < 12% da maior (evita falso multi-folha)
+    // Descarta area menor que 12% da maior
     if (!folhas.empty()) {
         const int areaRef = folhas.front().area;
         const int corteRel = std::max(areaMinima, static_cast<int>(0.12 * areaRef));

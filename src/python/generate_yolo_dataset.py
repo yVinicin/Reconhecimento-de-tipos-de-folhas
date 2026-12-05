@@ -31,20 +31,19 @@ import numpy as np
 
 from classes import CLASS_NAMES, FOLDER_TO_CLASS_ID, IMAGE_EXTENSIONS
 
-# Bbox YOLO quase full-frame (0.98 evita clip nas bordas)
+# Caixa quase na imagem toda 0.98 evita cortar nas bordas
 DEFAULT_BBOX = (0.5, 0.5, 0.98, 0.98)
 
-# Pad letterbox Ultralytics (= cinza 114 do crop C++)
+# Fundo cinza 114 igual ao pedaco feito no C++
 LETTERBOX_PAD_BGR = (114, 114, 114)
 
 
+# Raiz e a pasta acima de src
 def find_project_root() -> Path:
-    """Raiz do projeto = pasta acima de src/ (este arquivo vive em src/python/)."""
     return Path(__file__).resolve().parent.parent.parent
 
 
 def collect_samples(src_root: Path) -> list[tuple[Path, int]]:
-    """Lista (caminho, class_id) nas pastas de espécie; ignora pastas sem mapeamento."""
     samples: list[tuple[Path, int]] = []
     if not src_root.is_dir():
         raise FileNotFoundError(f"Pasta de origem não encontrada: {src_root}")
@@ -67,20 +66,18 @@ def collect_samples(src_root: Path) -> list[tuple[Path, int]]:
 
 
 def safe_stem(path: Path, class_id: int, index: int) -> str:
-    """Nome único ASCII-friendly (classe_índice_stem) para o dataset YOLO."""
     clean = "".join(c if c.isalnum() or c in "-_" else "_" for c in path.stem)
     return f"{CLASS_NAMES[class_id]}_{index:04d}_{clean}"
 
 
 def write_label(label_path: Path, class_id: int, bbox: tuple[float, float, float, float]) -> None:
-    """Escreve uma linha YOLO: class_id cx cy w h."""
     cx, cy, w, h = bbox
     label_path.parent.mkdir(parents=True, exist_ok=True)
     label_path.write_text(f"{class_id} {cx:.6f} {cy:.6f} {w:.6f} {h:.6f}\n", encoding="utf-8")
 
 
+# Quase branco vira cinza 114 igual ao fundo do C++
 def copy_crop_with_letterbox_pad(src_img: Path, dst_img: Path, white_thresh: int = 248) -> None:
-    """Copia o crop; quase-branco (≥ thresh) → cinza 114; se falhar a leitura, copy2."""
     bgr = cv2.imread(str(src_img), cv2.IMREAD_COLOR)
     if bgr is None:
         dst_img.parent.mkdir(parents=True, exist_ok=True)
@@ -99,10 +96,9 @@ def copy_crop_with_letterbox_pad(src_img: Path, dst_img: Path, white_thresh: int
 
 
 def write_data_yaml(dataset_root: Path) -> Path:
-    """Gera data.yaml com path absoluto e splits train/val relativos."""
     yaml_path = dataset_root / "data.yaml"
     names_block = "\n".join(f"  {i}: {n}" for i, n in enumerate(CLASS_NAMES))
-    content = f"""# Dataset YOLO — folhas (6 espécies)
+    content = f"""# Dataset YOLO de folhas (6 especies)
 # Gerado por python/generate_yolo_dataset.py
 
 path: {dataset_root.as_posix()}
@@ -118,7 +114,6 @@ names:
 
 
 def prepare_split_dirs(dataset_root: Path, clean: bool) -> None:
-    """Cria (e opcionalmente limpa) images/labels de train e val."""
     for split in ("train", "val"):
         for kind in ("images", "labels"):
             d = dataset_root / kind / split
@@ -184,7 +179,7 @@ def main() -> None:
         print(f"  [{cid}] {CLASS_NAMES[cid]}: {n}")
     print(f"  Total: {len(samples)}")
 
-    # Split estratificado por classe (mantém ≥1 em train se houver 2+ imagens)
+    # Divide por classe e deixa ao menos 1 no treino se houver 2 ou mais
     rng = random.Random(args.seed)
     by_class: dict[int, list[Path]] = {i: [] for i in range(len(CLASS_NAMES))}
     for path, cid in samples:
